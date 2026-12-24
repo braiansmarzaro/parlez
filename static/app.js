@@ -10,14 +10,53 @@ const analysisSection = document.querySelector("#analysis-section");
 const analysisStatus = document.querySelector("#analysis-status");
 const analysisOutput = document.querySelector("#analysis-output");
 
+// Vercel rejects request bodies over 4.5 MB: at 32 kbps this allows about 18 minutes of speech.
+const AUDIO_BITS_PER_SECOND = 32_000;
+const MP3_SAMPLE_RATE = 44_100;
+
+const KEY_STORAGE = "parlez-gemini-key";
+const keyForm = document.querySelector("#key-form");
+const keyInput = document.querySelector("#key-input");
+const keyStatus = document.querySelector("#key-status");
+const keyRemove = document.querySelector("#key-remove");
+
+let needsKey = { analysisNeedsKey: true, transcriptionNeedsKey: true };
 let mediaRecorder;
 let audioChunks = [];
 let timerInterval;
 let startedAt;
 let recordingBlob;
+let retryTranscription = false;
 
 function setStatus(message) {
   statusText.textContent = message;
+}
+
+function getKey() {
+  return localStorage.getItem(KEY_STORAGE) || "";
+}
+
+function keyHeaders() {
+  const key = getKey();
+  return key ? { "X-Gemini-Key": key } : {};
+}
+
+function renderKey(message) {
+  const hasKey = Boolean(getKey());
+  keyForm.hidden = hasKey;
+  keyRemove.hidden = !hasKey;
+  keyInput.value = "";
+  keyStatus.textContent = message || (hasKey
+    ? "Clé enregistrée dans ce navigateur"
+    : needsKey.analysisNeedsKey
+      ? "Ajoutez votre clé pour utiliser Gemini"
+      : "Facultative : ce serveur local a déjà une clé");
+}
+
+function askForKey(message) {
+  localStorage.removeItem(KEY_STORAGE);
+  renderKey(message);
+  keyInput.focus();
 }
 
 function updateTimer() {
@@ -34,7 +73,30 @@ function getAudioExtension(mimeType) {
   return "webm";
 }
 
+async function encodeMp3(recording) {
+  const context = new OfflineAudioContext(1, 1, MP3_SAMPLE_RATE);
+  const audio = await context.decodeAudioData(await recording.arrayBuffer());
+  const samples = audio.getChannelData(0);
+  const worker = new Worker("/mp3-worker.js");
+
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.addEventListener("message", (event) => resolve(event.data));
+      worker.addEventListener("error", () => reject(new Error("La conversion en MP3 a échoué.")));
+      worker.postMessage({ samples, sampleRate: audio.sampleRate });
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
 async function startRecording() {
+  if (needsKey.transcriptionNeedsKey && !getKey()) {
+    setStatus("Ajoutez d'abord votre clé API Gemini.");
+    askForKey();
+    return;
+  }
+
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     setStatus("Ce navigateur ne prend pas en charge l'enregistrement audio.");
     return;
@@ -46,9 +108,13 @@ async function startRecording() {
       ? "audio/webm;codecs=opus"
       : "";
 
-    mediaRecorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined);
+    mediaRecorder = new MediaRecorder(stream, {
+      audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
+      ...(preferredType && { mimeType: preferredType }),
+    });
     audioChunks = [];
     recordingBlob = undefined;
+    retryTranscription = false;
     downloadButton.disabled = true;
     mediaRecorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) audioChunks.push(event.data);
@@ -80,16 +146,28 @@ function stopRecording() {
 async function submitRecording(stream) {
   stream.getTracks().forEach((track) => track.stop());
   const mimeType = mediaRecorder.mimeType || "audio/webm";
-  const recordingExtension = getAudioExtension(mimeType);
-  const recording = new Blob(audioChunks, { type: mimeType });
-  recordingBlob = recording;
+  recordingBlob = new Blob(audioChunks, { type: mimeType });
   downloadButton.disabled = false;
+  await transcribeRecording(recordingBlob);
+}
+
+async function transcribeRecording(recording) {
+  retryTranscription = false;
+  recordButton.disabled = true;
+  recordLabel.textContent = "Patientez";
+  setStatus("Transcription de votre enregistrement en cours...");
   const formData = new FormData();
-  formData.append("audio", recording, `recording.${recordingExtension}`);
+  formData.append("audio", recording, `recording.${getAudioExtension(recording.type)}`);
 
   try {
-    const response = await fetch("/api/transcribe", { method: "POST", body: formData });
+    const response = await fetch("/api/transcribe", { method: "POST", headers: keyHeaders(), body: formData });
+    if (response.status === 413) throw new Error("L'enregistrement est trop volumineux.");
     const result = await response.json();
+    if (response.status === 401) {
+      retryTranscription = true;
+      askForKey(result.detail);
+      throw new Error("Enregistrez une clé valide : votre enregistrement sera transcrit sans recommencer.");
+    }
     if (!response.ok) throw new Error(result.detail || "La transcription a échoué.");
 
     transcript.value = result.transcript;
@@ -104,6 +182,27 @@ async function submitRecording(stream) {
     recordButton.setAttribute("aria-label", "Démarrer l'enregistrement");
   }
 }
+
+keyForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const key = keyInput.value.trim();
+  if (!/^[\w.-]{20,200}$/.test(key)) {
+    keyStatus.textContent = "Cette clé ne semble pas valide. Collez-la en entier.";
+    return;
+  }
+  localStorage.setItem(KEY_STORAGE, key);
+  renderKey();
+  if (retryTranscription && recordingBlob) transcribeRecording(recordingBlob);
+  else if (!recordingBlob) setStatus("Prêt à enregistrer");
+});
+
+keyRemove.addEventListener("click", () => askForKey("Clé supprimée de ce navigateur"));
+
+fetch("/api/config")
+  .then((response) => response.json())
+  .then((config) => { needsKey = config; })
+  .catch(() => {})
+  .finally(() => renderKey());
 
 recordButton.addEventListener("click", () => {
   if (mediaRecorder?.state === "recording") stopRecording();
@@ -135,10 +234,11 @@ analyzeButton.addEventListener("click", async () => {
   try {
     const response = await fetch("/api/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...keyHeaders() },
       body: JSON.stringify({ transcript: text }),
     });
     const result = await response.json();
+    if (response.status === 401) askForKey(result.detail);
     if (!response.ok) throw new Error(result.detail || "L'analyse a échoué.");
 
     analysisOutput.textContent = result.analysis;
@@ -157,19 +257,11 @@ downloadButton.addEventListener("click", async () => {
   if (!recordingBlob) return;
 
   const recording = recordingBlob;
-  const formData = new FormData();
-  formData.append("audio", recording, `recording.${getAudioExtension(recording.type)}`);
   downloadButton.disabled = true;
   downloadButton.textContent = "Conversion en cours...";
 
   try {
-    const response = await fetch("/api/recording/mp3", { method: "POST", body: formData });
-    if (!response.ok) {
-      const result = await response.json();
-      throw new Error(result.detail || "La conversion en MP3 a échoué.");
-    }
-
-    const recordingUrl = URL.createObjectURL(await response.blob());
+    const recordingUrl = URL.createObjectURL(await encodeMp3(recording));
     const link = document.createElement("a");
     const timestamp = new Date().toISOString().replaceAll(":", "-").replace(".", "-");
     link.href = recordingUrl;
@@ -179,7 +271,7 @@ downloadButton.addEventListener("click", async () => {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(recordingUrl), 60_000);
   } catch (error) {
-    setStatus(error instanceof TypeError || error instanceof SyntaxError ? "Le téléchargement du MP3 a échoué. Vérifiez votre connexion et réessayez." : error.message || "Le téléchargement du MP3 a échoué. Veuillez réessayer.");
+    setStatus("La conversion en MP3 a échoué. Veuillez réessayer.");
   } finally {
     if (recordingBlob === recording) downloadButton.disabled = false;
     downloadButton.textContent = "Télécharger le MP3";

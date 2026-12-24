@@ -18,3 +18,6 @@ execution_test_*.webm
 probe_*.wav
 probe_*.webm
 parlez-recording-*.webm
+
+.vercel
+.env*

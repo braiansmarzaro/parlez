@@ -1,39 +1,46 @@
 # French Transcription
 
-A local web app that records French speech in the browser and transcribes it with `faster-whisper`.
+A web app that records French speech in the browser, transcribes it, and coaches you for the DELF B2 speaking exam.
 
 ## Run
 
 ```powershell
-uv sync
-uv run python main.py
+uv sync --extra whisper
+uv run --extra whisper python main.py
 ```
 
-Open <http://127.0.0.1:8000>, allow microphone access, and press **Record**. The first transcription downloads the Whisper model and can take longer than later requests.
+Open <http://127.0.0.1:8000>, allow microphone access, and press **Record**.
 
-After stopping a recording, select **Download MP3** to download it as a 128 kbps MP3, even if transcription fails. Conversion runs locally on the server using FFmpeg and accepts recordings up to 25 MiB.
+There are two transcription backends:
 
-Install FFmpeg with the `libmp3lame` encoder and make sure `ffmpeg` is on the server's `PATH`. On Windows:
+- With the `whisper` extra, `faster-whisper` transcribes on your machine. The first transcription downloads the model and takes longer.
+- Without it (plain `uv sync`), the recording is sent to Gemini for transcription. This is what the Vercel deployment uses, and it requires a Gemini key.
 
-```powershell
-winget install --id Gyan.FFmpeg --exact
-```
+After stopping a recording, select **Télécharger le MP3** to download it as a 128 kbps MP3, even if transcription fails. The browser does the conversion with [lamejs](https://github.com/gideonstele/lamejs) (LGPL-3.0), so FFmpeg is not needed.
 
-Restart your terminal and server after installation. Verify the installation with `ffmpeg -version`. FFmpeg is required only for MP3 downloads, not for transcription.
+## Deploy to Vercel
 
-To enable the French DELF B2 speaking analysis, add your Gemini API key to `.env`:
+Vercel detects the FastAPI app in `main.py` and installs only the main dependencies. Pushing to `main` deploys to production.
+
+Visitors enter their own Gemini key on the page. It is kept in their browser's local storage and sent with their requests; the server uses it for that request only and does not store it. On Vercel the server ignores `GEMINI_API_KEY`, so the owner's key is never spent, even if one is set there.
+
+Vercel limits uploads to 4.5 MB, about 18 minutes of speech at the 32 kbps the app records.
+
+## Configuration
+
+To enable the French DELF B2 speaking analysis, enter a Gemini API key on the page or, when running locally, add it to `.env`:
 
 ```dotenv
 GEMINI_API_KEY=your_api_key_here
 ```
 
-After a transcription, you can correct recognition errors and select **Analyser avec Gemini**. The coach treats the text as an error-prone transcription, follows DELF B2 oral-production criteria, and responds only in French. The default model is `gemini-2.5-flash`; set `GEMINI_MODEL` in `.env` to use another Gemini model.
+After a transcription, you can correct recognition errors and select **Analyser avec Gemini**. The coach treats the text as an error-prone transcription, follows DELF B2 oral-production criteria, and responds only in French. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` in `.env` to use another Gemini model.
 
-The app uses the `small` model on CPU by default. You can change the model or runtime with environment variables:
+With the `whisper` extra, the app uses the `small` model on CPU by default. You can change the model or runtime with environment variables:
 
 ```powershell
 $env:WHISPER_MODEL = "medium"
 $env:WHISPER_DEVICE = "cuda"
 $env:WHISPER_COMPUTE_TYPE = "float16"
-uv run python main.py
+uv run --extra whisper python main.py
 ```

@@ -19,6 +19,24 @@
         <p class="intro">Exprimez une idée en français. Vos mots apparaîtront ci-dessous.</p>
       </header>
 
+      <section class="key-section" aria-labelledby="key-title">
+        <div class="key-heading">
+          <div>
+            <p class="section-label" id="key-title">CLÉ API GEMINI</p>
+            <p class="status" id="key-status" aria-live="polite"></p>
+          </div>
+          <button class="action-button" id="key-remove" type="button" hidden>Supprimer</button>
+        </div>
+        <form class="key-form" id="key-form">
+          <input id="key-input" type="password" autocomplete="off" spellcheck="false" aria-label="Votre clé API Gemini" aria-describedby="key-help" placeholder="Collez votre clé ici">
+          <button class="analysis-button" type="submit">Enregistrer la clé</button>
+        </form>
+        <p class="key-help" id="key-help">
+          Votre clé reste dans ce navigateur. Elle est envoyée à notre serveur uniquement pour contacter Gemini, sans y être conservée.
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Créer une clé</a>
+        </p>
+      </section>
+
       <section class="recorder" aria-labelledby="recorder-title">
         <div class="recorder-heading">
           <div>

@@ -26,6 +26,7 @@ body {
 }
 
 button,
+input,
 textarea {
   font: inherit;
 }
@@ -65,12 +66,14 @@ h1 {
   font-size: 1.05rem;
 }
 
+.key-section,
 .recorder,
 .transcript-section,
 .analysis-section {
   border-top: 1px solid var(--ink);
 }
 
+.key-heading,
 .recorder-heading,
 .transcript-heading,
 .analysis-heading {
@@ -88,6 +91,39 @@ h1 {
 time {
   color: var(--ink);
   font-size: 0.9rem;
+}
+
+.key-section {
+  margin-bottom: 48px;
+}
+
+.key-form {
+  display: flex;
+  gap: 8px;
+}
+
+.key-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.key-form[hidden] {
+  display: none;
+}
+
+.key-help {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.key-help a {
+  color: var(--green);
 }
 
 .record-zone {
@@ -139,6 +175,7 @@ time {
 
 .record-button:focus-visible,
 .action-button:focus-visible,
+.key-form input:focus-visible,
 textarea:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
@@ -296,6 +333,10 @@ textarea::placeholder {
 
   .transcript-actions {
     align-items: flex-end;
+    flex-direction: column;
+  }
+
+  .key-form {
     flex-direction: column;
   }
 

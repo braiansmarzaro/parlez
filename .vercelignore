@@ -1,0 +1,14 @@
+# Secrets: set these with `vercel env add` instead.
+.env
+.env.*
+
+# Local environments and caches
+.git
+.venv
+.vercel
+__pycache__
+
+# Local audio recordings and test probes
+*.wav
+*.webm
+*.mp3
