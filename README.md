@@ -5,42 +5,54 @@ A web app that records French speech in the browser, transcribes it, and coaches
 ## Run
 
 ```powershell
-uv sync --extra whisper
-uv run --extra whisper python main.py
+uv sync
+uv run python main.py
 ```
 
-Open <http://127.0.0.1:8000>, allow microphone access, and press **Record**.
+Open <http://127.0.0.1:8000>, allow microphone access, and press **Record**. The first transcription downloads the Whisper model and takes longer.
 
-There are two transcription backends:
-
-- With the `whisper` extra, `faster-whisper` transcribes on your machine. The first transcription downloads the model and takes longer.
-- Without it (plain `uv sync`), the recording is sent to Gemini for transcription. This is what the Vercel deployment uses, and it requires a Gemini key.
+`faster-whisper` transcribes on the server, so recordings are not sent to a third-party AI service. The browser splits long recordings at silences into parts of up to a minute and sends them one by one.
 
 After stopping a recording, select **Télécharger le MP3** to download it as a 128 kbps MP3, even if transcription fails. The browser does the conversion with [lamejs](https://github.com/gideonstele/lamejs) (LGPL-3.0), so FFmpeg is not needed.
 
-## Deploy to Vercel
+## Analysis with Microsoft Foundry
 
-Vercel detects the FastAPI app in `main.py` and installs only the main dependencies. Pushing to `main` deploys to production.
-
-Visitors enter their own Gemini key on the page. It is kept in their browser's local storage and sent with their requests; the server uses it for that request only and does not store it. On Vercel the server ignores `GEMINI_API_KEY`, so the owner's key is never spent, even if one is set there.
-
-Vercel limits uploads to 4.5 MB, about 18 minutes of speech at the 32 kbps the app records.
-
-## Configuration
-
-To enable the French DELF B2 speaking analysis, enter a Gemini API key on the page or, when running locally, add it to `.env`:
+Add your Azure settings to `.env`:
 
 ```dotenv
-GEMINI_API_KEY=your_api_key_here
+AZURE_API_KEY=
+AZURE_BASE_URL=https://your-resource.openai.azure.com
+AZURE_API_VERSION=
+# gpt-6-luna or DeepSeek-V4.1-Flash-1017: the name of your deployment
+AZURE_MODEL=gpt-6-luna
 ```
 
-After a transcription, you can correct recognition errors and select **Analyser avec Gemini**. The coach treats the text as an error-prone transcription, follows DELF B2 oral-production criteria, and responds only in French. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` in `.env` to use another Gemini model.
+- With a resource address and a dated `AZURE_API_VERSION`, the app calls the classic `/openai/deployments` API.
+- With a resource address and no version (or `v1`), it calls the `/openai/v1` API.
+- Any other `AZURE_BASE_URL` is used as is.
 
-With the `whisper` extra, the app uses the `small` model on CPU by default. You can change the model or runtime with environment variables:
+After a transcription, you can correct recognition errors and select **Analyser mon discours**. The coach treats the text as an error-prone transcription, follows DELF B2 oral-production criteria, and responds only in French.
+
+## Deploy to Vercel
+
+Pushing to `main` deploys to production. During the build, `build.py` downloads the Whisper model into the function. The result is about 1 GB, so it relies on Vercel's large functions (beta).
+
+Set `AZURE_API_KEY`, `AZURE_BASE_URL`, `AZURE_API_VERSION`, `AZURE_MODEL` and `ACCESS_CODE` in the Vercel project. To transcribe or analyse, visitors need one of these:
+
+- **The access code**, which uses your Azure credit. Use a long, random code; without `ACCESS_CODE`, this option is closed.
+- **Their own Azure resource** (address, key and deployment name). These stay in their browser and are sent with each request; the server never stores them and never falls back to your key. A small test request checks them with Azure first.
+
+Locally, access is only restricted if you set `ACCESS_CODE`.
+
+Transcription takes about 30 seconds of CPU per minute of speech on Vercel's Hobby plan, which includes 4 CPU hours a month.
+
+## Whisper options
+
+The app uses the `small` model on CPU by default. You can change the model or runtime with environment variables:
 
 ```powershell
 $env:WHISPER_MODEL = "medium"
 $env:WHISPER_DEVICE = "cuda"
 $env:WHISPER_COMPUTE_TYPE = "float16"
-uv run --extra whisper python main.py
+uv run python main.py
 ```

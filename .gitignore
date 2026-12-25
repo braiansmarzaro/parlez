@@ -21,3 +21,6 @@ parlez-recording-*.webm
 
 .vercel
 .env*
+
+# Whisper model downloaded by build.py
+models/

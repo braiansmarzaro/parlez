@@ -19,22 +19,31 @@
         <p class="intro">Exprimez une idée en français. Vos mots apparaîtront ci-dessous.</p>
       </header>
 
-      <section class="key-section" aria-labelledby="key-title">
+      <section class="key-section" id="key-section" aria-labelledby="key-title" hidden>
         <div class="key-heading">
           <div>
-            <p class="section-label" id="key-title">CLÉ API GEMINI</p>
+            <p class="section-label" id="key-title">ACCÈS</p>
             <p class="status" id="key-status" aria-live="polite"></p>
           </div>
-          <button class="action-button" id="key-remove" type="button" hidden>Supprimer</button>
+          <button class="action-button" id="key-remove" type="button" hidden>Modifier</button>
         </div>
-        <form class="key-form" id="key-form">
-          <input id="key-input" type="password" autocomplete="off" spellcheck="false" aria-label="Votre clé API Gemini" aria-describedby="key-help" placeholder="Collez votre clé ici">
-          <button class="analysis-button" type="submit">Enregistrer la clé</button>
+        <form id="key-form">
+          <fieldset class="key-choice">
+            <legend>Comment voulez-vous utiliser Parlez ?</legend>
+            <label><input type="radio" name="access-type" value="code" checked> J'ai un code d'accès</label>
+            <label><input type="radio" name="access-type" value="azure"> J'utilise ma propre clé Azure</label>
+          </fieldset>
+          <div class="key-fields" id="code-fields">
+            <input name="code" type="password" autocomplete="off" spellcheck="false" aria-label="Code d'accès" placeholder="Code d'accès">
+          </div>
+          <div class="key-fields" id="azure-fields" hidden>
+            <input name="endpoint" type="url" autocomplete="off" spellcheck="false" aria-label="Adresse de la ressource Azure" placeholder="https://votre-ressource.openai.azure.com">
+            <input name="key" type="password" autocomplete="off" spellcheck="false" aria-label="Clé API Azure" placeholder="Clé API Azure">
+            <input name="model" type="text" autocomplete="off" spellcheck="false" aria-label="Nom du déploiement" placeholder="Nom du déploiement, par exemple gpt-6-luna">
+            <p class="key-help">Vos informations restent dans ce navigateur. Notre serveur les utilise uniquement pour contacter Azure, sans les conserver. L'utilisation est facturée à votre compte Azure.</p>
+          </div>
+          <button class="analysis-button" type="submit">Valider</button>
         </form>
-        <p class="key-help" id="key-help">
-          Votre clé reste dans ce navigateur. Elle est envoyée à notre serveur uniquement pour contacter Gemini, sans y être conservée.
-          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Créer une clé</a>
-        </p>
       </section>
 
       <section class="recorder" aria-labelledby="recorder-title">
@@ -71,7 +80,7 @@
         <textarea id="transcript" aria-label="Transcription en français" placeholder="Votre transcription apparaîtra ici..."></textarea>
         <div class="analysis-controls">
           <p>Corrigez si nécessaire les erreurs de transcription avant de demander l'analyse.</p>
-          <button class="analysis-button" id="analyze-button" type="button" disabled>Analyser avec Gemini</button>
+          <button class="analysis-button" id="analyze-button" type="button" disabled>Analyser mon discours</button>
         </div>
       </section>
 

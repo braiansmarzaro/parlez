@@ -10,17 +10,18 @@ const analysisSection = document.querySelector("#analysis-section");
 const analysisStatus = document.querySelector("#analysis-status");
 const analysisOutput = document.querySelector("#analysis-output");
 
-// Vercel rejects request bodies over 4.5 MB: at 32 kbps this allows about 18 minutes of speech.
-const AUDIO_BITS_PER_SECOND = 32_000;
 const MP3_SAMPLE_RATE = 44_100;
+// Whisper works at 16 kHz. Short WAV parts stay under Vercel's 4.5 MB and 300-second request limits.
+const SPEECH_SAMPLE_RATE = 16_000;
+const PART_SECONDS = 60;
 
-const KEY_STORAGE = "parlez-gemini-key";
+const ACCESS_STORAGE = "parlez-access";
+const keySection = document.querySelector("#key-section");
 const keyForm = document.querySelector("#key-form");
-const keyInput = document.querySelector("#key-input");
 const keyStatus = document.querySelector("#key-status");
 const keyRemove = document.querySelector("#key-remove");
 
-let needsKey = { analysisNeedsKey: true, transcriptionNeedsKey: true };
+let accessRequired = true;
 let mediaRecorder;
 let audioChunks = [];
 let timerInterval;
@@ -32,31 +33,51 @@ function setStatus(message) {
   statusText.textContent = message;
 }
 
-function getKey() {
-  return localStorage.getItem(KEY_STORAGE) || "";
+// Either { type: "code", code } or { type: "azure", endpoint, key, model }.
+function getAccess() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCESS_STORAGE));
+  } catch {
+    return null;
+  }
 }
 
-function keyHeaders() {
-  const key = getKey();
-  return key ? { "X-Gemini-Key": key } : {};
+function accessHeaders(access = getAccess()) {
+  if (access?.type === "code") return { "X-Access-Code": access.code };
+  if (access?.type === "azure") {
+    return { "X-Azure-Endpoint": access.endpoint, "X-Azure-Key": access.key, "X-Azure-Model": access.model };
+  }
+  return {};
 }
 
-function renderKey(message) {
-  const hasKey = Boolean(getKey());
-  keyForm.hidden = hasKey;
-  keyRemove.hidden = !hasKey;
-  keyInput.value = "";
-  keyStatus.textContent = message || (hasKey
-    ? "Clé enregistrée dans ce navigateur"
-    : needsKey.analysisNeedsKey
-      ? "Ajoutez votre clé pour utiliser Gemini"
-      : "Facultative : ce serveur local a déjà une clé");
+function showAccessFields() {
+  const type = keyForm.elements["access-type"].value;
+  document.querySelector("#code-fields").hidden = type !== "code";
+  document.querySelector("#azure-fields").hidden = type !== "azure";
 }
 
-function askForKey(message) {
-  localStorage.removeItem(KEY_STORAGE);
-  renderKey(message);
-  keyInput.focus();
+function renderAccess(message) {
+  const access = getAccess();
+  keySection.hidden = !accessRequired;
+  keyForm.hidden = Boolean(access);
+  keyRemove.hidden = !access;
+  showAccessFields();
+  const accepted = access?.type === "azure" ? "Vous utilisez votre propre clé Azure" : "Accès autorisé par code";
+  keyStatus.textContent = message || (access ? accepted : "Choisissez une option pour utiliser Parlez");
+}
+
+// Forgets the saved access but keeps the non-secret fields filled in, to make a correction easy.
+function askForAccess(message) {
+  const access = getAccess();
+  localStorage.removeItem(ACCESS_STORAGE);
+  if (access) {
+    keyForm.reset();
+    keyForm.elements["access-type"].value = access.type;
+    keyForm.elements.endpoint.value = access.endpoint || "";
+    keyForm.elements.model.value = access.model || "";
+  }
+  renderAccess(message);
+  keyForm.elements[keyForm.elements["access-type"].value === "azure" ? "key" : "code"].focus();
 }
 
 function updateTimer() {
@@ -66,16 +87,61 @@ function updateTimer() {
   timer.textContent = `${minutes}:${seconds}`;
 }
 
-function getAudioExtension(mimeType) {
-  if (mimeType.includes("ogg")) return "ogg";
-  if (mimeType.includes("mp4")) return "m4a";
-  if (mimeType.includes("wav")) return "wav";
-  return "webm";
+async function decodeAudio(recording, sampleRate) {
+  const context = new OfflineAudioContext(1, 1, sampleRate);
+  return context.decodeAudioData(await recording.arrayBuffer());
+}
+
+// Cuts at the quietest moment near the end of each part, to avoid splitting a word.
+function splitSpeech(samples) {
+  const partLength = PART_SECONDS * SPEECH_SAMPLE_RATE;
+  const searchLength = 8 * SPEECH_SAMPLE_RATE;
+  const windowLength = SPEECH_SAMPLE_RATE / 5;
+  const parts = [];
+  let start = 0;
+
+  while (samples.length - start > partLength) {
+    const end = start + partLength;
+    let cut = end;
+    let quietest = Infinity;
+    for (let from = end - searchLength; from + windowLength <= end; from += windowLength / 2) {
+      let energy = 0;
+      for (let i = from; i < from + windowLength; i += 1) energy += samples[i] ** 2;
+      if (energy < quietest) {
+        quietest = energy;
+        cut = from + windowLength / 2;
+      }
+    }
+    parts.push(samples.subarray(start, cut));
+    start = cut;
+  }
+
+  parts.push(samples.subarray(start));
+  return parts;
+}
+
+function encodeWav(samples) {
+  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const writeText = (offset, text) => [...text].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)));
+
+  writeText(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeText(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, SPEECH_SAMPLE_RATE, true);
+  view.setUint32(28, SPEECH_SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  samples.forEach((sample, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true));
+  return new Blob([view], { type: "audio/wav" });
 }
 
 async function encodeMp3(recording) {
-  const context = new OfflineAudioContext(1, 1, MP3_SAMPLE_RATE);
-  const audio = await context.decodeAudioData(await recording.arrayBuffer());
+  const audio = await decodeAudio(recording, MP3_SAMPLE_RATE);
   const samples = audio.getChannelData(0);
   const worker = new Worker("/mp3-worker.js");
 
@@ -91,9 +157,9 @@ async function encodeMp3(recording) {
 }
 
 async function startRecording() {
-  if (needsKey.transcriptionNeedsKey && !getKey()) {
-    setStatus("Ajoutez d'abord votre clé API Gemini.");
-    askForKey();
+  if (accessRequired && !getAccess()) {
+    setStatus("Choisissez d'abord comment accéder à Parlez.");
+    askForAccess();
     return;
   }
 
@@ -108,10 +174,7 @@ async function startRecording() {
       ? "audio/webm;codecs=opus"
       : "";
 
-    mediaRecorder = new MediaRecorder(stream, {
-      audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
-      ...(preferredType && { mimeType: preferredType }),
-    });
+    mediaRecorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined);
     audioChunks = [];
     recordingBlob = undefined;
     retryTranscription = false;
@@ -151,29 +214,43 @@ async function submitRecording(stream) {
   await transcribeRecording(recordingBlob);
 }
 
+async function transcribePart(samples) {
+  const formData = new FormData();
+  formData.append("audio", encodeWav(samples), "recording.wav");
+  const response = await fetch("/api/transcribe", { method: "POST", headers: accessHeaders(), body: formData });
+  const result = await response.json();
+
+  if (response.status === 401) {
+    retryTranscription = true;
+    askForAccess(result.detail);
+    throw new Error("Corrigez votre accès : votre enregistrement sera transcrit sans recommencer.");
+  }
+  if (!response.ok) throw new Error(result.detail || "La transcription a échoué.");
+  return result.transcript;
+}
+
 async function transcribeRecording(recording) {
   retryTranscription = false;
   recordButton.disabled = true;
   recordLabel.textContent = "Patientez";
   setStatus("Transcription de votre enregistrement en cours...");
-  const formData = new FormData();
-  formData.append("audio", recording, `recording.${getAudioExtension(recording.type)}`);
 
   try {
-    const response = await fetch("/api/transcribe", { method: "POST", headers: keyHeaders(), body: formData });
-    if (response.status === 413) throw new Error("L'enregistrement est trop volumineux.");
-    const result = await response.json();
-    if (response.status === 401) {
-      retryTranscription = true;
-      askForKey(result.detail);
-      throw new Error("Enregistrez une clé valide : votre enregistrement sera transcrit sans recommencer.");
-    }
-    if (!response.ok) throw new Error(result.detail || "La transcription a échoué.");
+    const audio = await decodeAudio(recording, SPEECH_SAMPLE_RATE);
+    const parts = splitSpeech(audio.getChannelData(0));
+    const texts = [];
 
-    transcript.value = result.transcript;
-    copyButton.disabled = !result.transcript;
-    analyzeButton.disabled = !result.transcript;
-    setStatus(result.transcript ? "Transcription prête" : "Aucune parole détectée. Veuillez réessayer.");
+    for (const [index, part] of parts.entries()) {
+      if (parts.length > 1) setStatus(`Transcription en cours... partie ${index + 1} sur ${parts.length}`);
+      const text = await transcribePart(part);
+      if (text) texts.push(text);
+      transcript.value = texts.join(" ");
+    }
+
+    const hasTranscript = texts.length > 0;
+    copyButton.disabled = !hasTranscript;
+    analyzeButton.disabled = !hasTranscript;
+    setStatus(hasTranscript ? "Transcription prête" : "Aucune parole détectée. Veuillez réessayer.");
   } catch (error) {
     setStatus(error instanceof TypeError || error instanceof SyntaxError ? "La transcription a échoué. Vérifiez votre connexion et réessayez." : error.message || "La transcription a échoué. Veuillez réessayer.");
   } finally {
@@ -183,26 +260,52 @@ async function transcribeRecording(recording) {
   }
 }
 
-keyForm.addEventListener("submit", (event) => {
+keyForm.addEventListener("change", showAccessFields);
+
+keyForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const key = keyInput.value.trim();
-  if (!/^[\w.-]{20,200}$/.test(key)) {
-    keyStatus.textContent = "Cette clé ne semble pas valide. Collez-la en entier.";
+  const value = (name) => keyForm.elements[name].value.trim();
+  const type = value("access-type");
+  const access = type === "azure"
+    ? { type, endpoint: value("endpoint"), key: value("key"), model: value("model") }
+    : { type, code: value("code") };
+  if (Object.values(access).some((field) => !field)) {
+    keyStatus.textContent = "Remplissez tous les champs.";
     return;
   }
-  localStorage.setItem(KEY_STORAGE, key);
-  renderKey();
+
+  const submitButton = keyForm.querySelector("button");
+  submitButton.disabled = true;
+  keyStatus.textContent = "Vérification...";
+  try {
+    const response = await fetch("/api/access", { headers: accessHeaders(access) });
+    if (!response.ok) {
+      const result = await response.json();
+      keyStatus.textContent = typeof result.detail === "string" ? result.detail : "Ces informations ne sont pas valides.";
+      return;
+    }
+  } catch {
+    keyStatus.textContent = "Vérification impossible. Vérifiez vos informations et votre connexion.";
+    return;
+  } finally {
+    submitButton.disabled = false;
+  }
+
+  localStorage.setItem(ACCESS_STORAGE, JSON.stringify(access));
+  keyForm.reset();
+  renderAccess();
   if (retryTranscription && recordingBlob) transcribeRecording(recordingBlob);
   else if (!recordingBlob) setStatus("Prêt à enregistrer");
 });
 
-keyRemove.addEventListener("click", () => askForKey("Clé supprimée de ce navigateur"));
+keyRemove.addEventListener("click", () => askForAccess("Accès supprimé de ce navigateur"));
 
+localStorage.removeItem("parlez-gemini-key"); // Left over from the version that used visitors' Gemini keys.
 fetch("/api/config")
   .then((response) => response.json())
-  .then((config) => { needsKey = config; })
+  .then((config) => { accessRequired = config.accessRequired; })
   .catch(() => {})
-  .finally(() => renderKey());
+  .finally(() => renderAccess());
 
 recordButton.addEventListener("click", () => {
   if (mediaRecorder?.state === "recording") stopRecording();
@@ -234,11 +337,11 @@ analyzeButton.addEventListener("click", async () => {
   try {
     const response = await fetch("/api/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...keyHeaders() },
+      headers: { "Content-Type": "application/json", ...accessHeaders() },
       body: JSON.stringify({ transcript: text }),
     });
     const result = await response.json();
-    if (response.status === 401) askForKey(result.detail);
+    if (response.status === 401) askForAccess(result.detail);
     if (!response.ok) throw new Error(result.detail || "L'analyse a échoué.");
 
     analysisOutput.textContent = result.analysis;

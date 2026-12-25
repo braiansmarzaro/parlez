@@ -5,17 +5,14 @@ description = "French speech transcription and DELF B2 speaking coach"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "av<17",
     "fastapi>=0.143.0",
-    "google-genai>=1.0.0",
+    "faster-whisper>=1.2.1",
+    "openai>=3.76.1",
     "python-dotenv>=1.0.1",
     "python-multipart>=0.0.32",
     "uvicorn>=0.54.0",
-    "websockets==16.1.1"
 ]
 
-[project.optional-dependencies]
-# Offline transcription (about 250 MB); without it, Gemini transcribes the audio.
-whisper = [
-    "av<17",
-    "faster-whisper>=1.2.1",
-]
+[tool.vercel.scripts]
+build = "python build.py"

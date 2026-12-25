@@ -97,14 +97,39 @@ time {
   margin-bottom: 48px;
 }
 
-.key-form {
-  display: flex;
-  gap: 8px;
+#key-form[hidden],
+.key-fields[hidden] {
+  display: none;
 }
 
-.key-form input {
-  flex: 1;
-  min-width: 0;
+.key-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  font-size: 0.9rem;
+}
+
+.key-choice legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.key-choice input {
+  accent-color: var(--green);
+}
+
+.key-fields {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.key-fields input {
+  width: 100%;
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -112,18 +137,10 @@ time {
   background: var(--surface);
 }
 
-.key-form[hidden] {
-  display: none;
-}
-
 .key-help {
-  margin: 12px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
   font-size: 0.78rem;
-}
-
-.key-help a {
-  color: var(--green);
 }
 
 .record-zone {
@@ -175,7 +192,7 @@ time {
 
 .record-button:focus-visible,
 .action-button:focus-visible,
-.key-form input:focus-visible,
+#key-form input:focus-visible,
 textarea:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
@@ -333,10 +350,6 @@ textarea::placeholder {
 
   .transcript-actions {
     align-items: flex-end;
-    flex-direction: column;
-  }
-
-  .key-form {
     flex-direction: column;
   }
 
