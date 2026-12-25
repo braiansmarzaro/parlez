@@ -33,7 +33,13 @@ function setStatus(message) {
   statusText.textContent = message;
 }
 
-// Either { type: "code", code } or { type: "azure", endpoint, key, model }.
+const PROVIDERS = {
+  openai: { name: "OpenAI", model: "gpt-6-luna", keyPage: "https://platform.openai.com/api-keys" },
+  gemini: { name: "Gemini", model: "gemini-3.5-flash-lite", keyPage: "https://aistudio.google.com/apikey" },
+  azure: { name: "Azure", model: "gpt-6-luna", keyPage: "https://ai.azure.com" },
+};
+
+// Either { type: "code", code } or { type: <provider>, key, model, endpoint (Azure only) }.
 function getAccess() {
   try {
     return JSON.parse(localStorage.getItem(ACCESS_STORAGE));
@@ -44,16 +50,31 @@ function getAccess() {
 
 function accessHeaders(access = getAccess()) {
   if (access?.type === "code") return { "X-Access-Code": access.code };
-  if (access?.type === "azure") {
-    return { "X-Azure-Endpoint": access.endpoint, "X-Azure-Key": access.key, "X-Azure-Model": access.model };
+  if (access) {
+    return {
+      "X-Provider": access.type,
+      "X-Provider-Key": access.key,
+      "X-Provider-Model": access.model,
+      ...(access.endpoint && { "X-Provider-Endpoint": access.endpoint }),
+    };
   }
   return {};
 }
 
 function showAccessFields() {
-  const type = keyForm.elements["access-type"].value;
-  document.querySelector("#code-fields").hidden = type !== "code";
-  document.querySelector("#azure-fields").hidden = type !== "azure";
+  const fields = keyForm.elements;
+  const usesCode = fields["access-type"].value === "code";
+  const provider = fields.provider.value;
+  document.querySelector("#code-fields").hidden = !usesCode;
+  document.querySelector("#provider-fields").hidden = usesCode;
+  fields.endpoint.hidden = provider !== "azure";
+  fields.model.placeholder = provider === "azure" ? "Nom du déploiement" : "Modèle";
+  document.querySelector("#key-link").href = PROVIDERS[provider].keyPage;
+}
+
+function chooseProvider(provider) {
+  keyForm.elements.provider.value = provider;
+  keyForm.elements.model.value = PROVIDERS[provider].model;
 }
 
 function renderAccess(message) {
@@ -62,7 +83,8 @@ function renderAccess(message) {
   keyForm.hidden = Boolean(access);
   keyRemove.hidden = !access;
   showAccessFields();
-  const accepted = access?.type === "azure" ? "Vous utilisez votre propre clé Azure" : "Accès autorisé par code";
+  const provider = PROVIDERS[access?.type];
+  const accepted = provider ? `Vous utilisez votre propre clé ${provider.name}` : "Accès autorisé par code";
   keyStatus.textContent = message || (access ? accepted : "Choisissez une option pour utiliser Parlez");
 }
 
@@ -72,12 +94,13 @@ function askForAccess(message) {
   localStorage.removeItem(ACCESS_STORAGE);
   if (access) {
     keyForm.reset();
-    keyForm.elements["access-type"].value = access.type;
+    keyForm.elements["access-type"].value = access.type === "code" ? "code" : "key";
+    chooseProvider(PROVIDERS[access.type] ? access.type : "openai");
+    if (access.model) keyForm.elements.model.value = access.model;
     keyForm.elements.endpoint.value = access.endpoint || "";
-    keyForm.elements.model.value = access.model || "";
   }
   renderAccess(message);
-  keyForm.elements[keyForm.elements["access-type"].value === "azure" ? "key" : "code"].focus();
+  keyForm.elements[keyForm.elements["access-type"].value].focus();
 }
 
 function updateTimer() {
@@ -260,15 +283,24 @@ async function transcribeRecording(recording) {
   }
 }
 
-keyForm.addEventListener("change", showAccessFields);
+chooseProvider("openai");
+keyForm.addEventListener("change", (event) => {
+  if (event.target.name === "provider") chooseProvider(event.target.value);
+  showAccessFields();
+});
 
 keyForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const value = (name) => keyForm.elements[name].value.trim();
-  const type = value("access-type");
-  const access = type === "azure"
-    ? { type, endpoint: value("endpoint"), key: value("key"), model: value("model") }
-    : { type, code: value("code") };
+  const provider = value("provider");
+  const access = value("access-type") === "code"
+    ? { type: "code", code: value("code") }
+    : {
+      type: provider,
+      key: value("key"),
+      model: value("model"),
+      ...(provider === "azure" && { endpoint: value("endpoint") }),
+    };
   if (Object.values(access).some((field) => !field)) {
     keyStatus.textContent = "Remplissez tous les champs.";
     return;
@@ -293,6 +325,7 @@ keyForm.addEventListener("submit", async (event) => {
 
   localStorage.setItem(ACCESS_STORAGE, JSON.stringify(access));
   keyForm.reset();
+  chooseProvider("openai");
   renderAccess();
   if (retryTranscription && recordingBlob) transcribeRecording(recordingBlob);
   else if (!recordingBlob) setStatus("Prêt à enregistrer");

@@ -27,6 +27,7 @@ body {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
 }
@@ -128,7 +129,12 @@ time {
   margin-bottom: 14px;
 }
 
-.key-fields input {
+.key-fields input[hidden] {
+  display: none;
+}
+
+.key-fields input,
+.key-fields select {
   width: 100%;
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -141,6 +147,10 @@ time {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 0.78rem;
+}
+
+.key-help a {
+  color: var(--green);
 }
 
 .record-zone {
@@ -193,6 +203,7 @@ time {
 .record-button:focus-visible,
 .action-button:focus-visible,
 #key-form input:focus-visible,
+#key-form select:focus-visible,
 textarea:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;

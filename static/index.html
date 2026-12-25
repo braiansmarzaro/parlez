@@ -31,16 +31,21 @@
           <fieldset class="key-choice">
             <legend>Comment voulez-vous utiliser Parlez ?</legend>
             <label><input type="radio" name="access-type" value="code" checked> J'ai un code d'accès</label>
-            <label><input type="radio" name="access-type" value="azure"> J'utilise ma propre clé Azure</label>
+            <label><input type="radio" name="access-type" value="key"> J'utilise ma propre clé API</label>
           </fieldset>
           <div class="key-fields" id="code-fields">
             <input name="code" type="password" autocomplete="off" spellcheck="false" aria-label="Code d'accès" placeholder="Code d'accès">
           </div>
-          <div class="key-fields" id="azure-fields" hidden>
+          <div class="key-fields" id="provider-fields" hidden>
+            <select name="provider" aria-label="Fournisseur">
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="azure">Azure (Microsoft Foundry)</option>
+            </select>
             <input name="endpoint" type="url" autocomplete="off" spellcheck="false" aria-label="Adresse de la ressource Azure" placeholder="https://votre-ressource.openai.azure.com">
-            <input name="key" type="password" autocomplete="off" spellcheck="false" aria-label="Clé API Azure" placeholder="Clé API Azure">
-            <input name="model" type="text" autocomplete="off" spellcheck="false" aria-label="Nom du déploiement" placeholder="Nom du déploiement, par exemple gpt-6-luna">
-            <p class="key-help">Vos informations restent dans ce navigateur. Notre serveur les utilise uniquement pour contacter Azure, sans les conserver. L'utilisation est facturée à votre compte Azure.</p>
+            <input name="key" type="password" autocomplete="off" spellcheck="false" aria-label="Clé API" placeholder="Clé API">
+            <input name="model" type="text" autocomplete="off" spellcheck="false" aria-label="Modèle ou nom du déploiement Azure" placeholder="Modèle">
+            <p class="key-help">Vos informations restent dans ce navigateur. Notre serveur les utilise uniquement pour contacter le fournisseur choisi, sans les conserver. L'utilisation est facturée à votre compte. <a id="key-link" target="_blank" rel="noopener noreferrer">Créer une clé</a></p>
           </div>
           <button class="analysis-button" type="submit">Valider</button>
         </form>

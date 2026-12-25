@@ -21,7 +21,7 @@ BASE_DIR = Path(__file__).parent
 MAX_AUDIO_SIZE = 25 * 1024 * 1024
 DEFAULT_AZURE_MODEL = "gpt-6-luna"
 # Two attempts must fit within Vercel's 300-second request limit.
-AZURE_LIMITS = {"timeout": 130, "max_retries": 1}
+REQUEST_LIMITS = {"timeout": 130, "max_retries": 1}
 DEFAULT_WHISPER_MODEL = "small"
 # Downloaded by build.py on Vercel; elsewhere faster-whisper downloads the model on first use.
 BUNDLED_MODEL = BASE_DIR / "models" / "whisper"
@@ -63,7 +63,7 @@ le discours, ne donne pas de conseils génériques et ne prétends pas attribuer
 
 
 @dataclass(frozen=True)
-class AzureSettings:
+class ModelSettings:
     api_key: str = field(repr=False)
     base_url: str
     model: str
@@ -76,7 +76,12 @@ AZURE_ENDPOINT = re.compile(
     r"https://[a-z0-9][a-z0-9-]*\.(openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)(/.*)?",
     re.IGNORECASE,
 )
-# Fingerprints of visitors' settings that Azure has already accepted on this instance.
+# Every provider here offers the OpenAI chat API, so one client serves them all.
+PROVIDER_URLS = {
+    "openai": "https://api.openai.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+}
+# Fingerprints of visitors' settings that their provider has already accepted on this instance.
 verified_visitors: set[str] = set()
 
 
@@ -89,8 +94,8 @@ def access_required() -> bool:
     return bool(access_code() or os.getenv("VERCEL"))
 
 
-def get_owner_settings() -> AzureSettings:
-    return AzureSettings(
+def get_owner_settings() -> ModelSettings:
+    return ModelSettings(
         api_key=os.getenv("AZURE_API_KEY", "").strip(),
         base_url=os.getenv("AZURE_BASE_URL", "").strip().rstrip("/"),
         model=os.getenv("AZURE_MODEL") or DEFAULT_AZURE_MODEL,
@@ -98,51 +103,51 @@ def get_owner_settings() -> AzureSettings:
     )
 
 
-def get_visitor_settings(api_key: str, endpoint: str, model: str) -> AzureSettings:
-    match = AZURE_ENDPOINT.fullmatch(endpoint.strip())
-    if not match:
-        raise HTTPException(
-            status_code=401,
-            detail="L'adresse Azure doit ressembler à https://votre-ressource.openai.azure.com.",
-        )
+def get_visitor_settings(provider: str, api_key: str, model: str, endpoint: str) -> ModelSettings:
+    if provider == "azure":
+        if not AZURE_ENDPOINT.fullmatch(endpoint.strip()):
+            raise HTTPException(
+                status_code=401,
+                detail="L'adresse Azure doit ressembler à https://votre-ressource.openai.azure.com.",
+            )
+        base_url = f"https://{endpoint.strip().split('/')[2]}"
+    elif provider in PROVIDER_URLS:
+        base_url = PROVIDER_URLS[provider]
+    else:
+        raise HTTPException(status_code=401, detail="Fournisseur inconnu.")
     if not api_key.strip() or not model.strip():
-        raise HTTPException(status_code=401, detail="Indiquez votre clé Azure et le nom de votre déploiement.")
-    host = endpoint.strip().split("/")[2]
-    return AzureSettings(
-        api_key=api_key.strip(),
-        base_url=f"https://{host}",
-        model=model.strip(),
-        from_visitor=True,
-    )
+        raise HTTPException(status_code=401, detail="Indiquez votre clé API et le modèle à utiliser.")
+    return ModelSettings(api_key=api_key.strip(), base_url=base_url, model=model.strip(), from_visitor=True)
 
 
 def require_access(
     x_access_code: Annotated[str, Header(max_length=200)] = "",
-    x_azure_key: Annotated[str, Header(max_length=300)] = "",
-    x_azure_endpoint: Annotated[str, Header(max_length=300)] = "",
-    x_azure_model: Annotated[str, Header(max_length=100)] = "",
-) -> AzureSettings:
-    """Returns whose Azure settings to use. Visitors' own settings never fall back to the owner's."""
-    if x_azure_key or x_azure_endpoint or x_azure_model:
-        return get_visitor_settings(x_azure_key, x_azure_endpoint, x_azure_model)
+    x_provider: Annotated[str, Header(max_length=20)] = "",
+    x_provider_key: Annotated[str, Header(max_length=300)] = "",
+    x_provider_model: Annotated[str, Header(max_length=100)] = "",
+    x_provider_endpoint: Annotated[str, Header(max_length=300)] = "",
+) -> ModelSettings:
+    """Returns whose model settings to use. Visitors' own settings never fall back to the owner's."""
+    if x_provider or x_provider_key or x_provider_model or x_provider_endpoint:
+        return get_visitor_settings(x_provider, x_provider_key, x_provider_model, x_provider_endpoint)
     if access_required():
         if not x_access_code or not access_code():
-            raise HTTPException(status_code=401, detail="Entrez un code d'accès ou votre propre clé Azure.")
+            raise HTTPException(status_code=401, detail="Entrez un code d'accès ou votre propre clé API.")
         if not secrets.compare_digest(x_access_code.encode(), access_code().encode()):
             raise HTTPException(status_code=401, detail="Code d'accès incorrect.")
     return get_owner_settings()
 
 
-Access = Annotated[AzureSettings, Depends(require_access)]
+Access = Annotated[ModelSettings, Depends(require_access)]
 
 
-def require_verified_access(settings: Access) -> AzureSettings:
-    """Checks visitors' settings with Azure, so that an invented key cannot use the server's CPU."""
+def require_verified_access(settings: Access) -> ModelSettings:
+    """Checks visitors' settings with their provider, so that an invented key cannot use the server's CPU."""
     if settings.from_visitor:
         parts = "\n".join((settings.api_key, settings.base_url, settings.model))
         fingerprint = hashlib.sha256(parts.encode()).hexdigest()
         if fingerprint not in verified_visitors:
-            ask_azure(settings, [{"role": "user", "content": "Réponds seulement : ok"}])
+            ask_model(settings, [{"role": "user", "content": "Réponds seulement : ok"}])
             if len(verified_visitors) >= 1000:
                 verified_visitors.clear()
             verified_visitors.add(fingerprint)
@@ -173,7 +178,7 @@ def transcribe_audio(path: str) -> str:
     return " ".join(segment.text.strip() for segment in segments).strip()
 
 
-def create_azure_client(settings: AzureSettings) -> openai.OpenAI:
+def create_client(settings: ModelSettings) -> openai.OpenAI:
     base_url = settings.base_url
     if not settings.api_key or not base_url:
         raise HTTPException(
@@ -188,7 +193,7 @@ def create_azure_client(settings: AzureSettings) -> openai.OpenAI:
             api_key=settings.api_key,
             azure_endpoint=base_url.removesuffix("/openai"),
             api_version=settings.api_version,
-            **AZURE_LIMITS,
+            **REQUEST_LIMITS,
         )
     if is_resource_root:
         base_url = f"{base_url.removesuffix('/openai')}/openai/v1"
@@ -198,40 +203,41 @@ def create_azure_client(settings: AzureSettings) -> openai.OpenAI:
         base_url=base_url,
         default_headers={"api-key": settings.api_key},
         default_query={"api-version": settings.api_version} if needs_version else None,
-        **AZURE_LIMITS,
+        **REQUEST_LIMITS,
     )
 
 
-def ask_azure(settings: AzureSettings, messages: list[dict[str, str]]) -> str:
+def explain_visitor_error(error: openai.APIError) -> tuple[int, str]:
+    if isinstance(error, openai.APIConnectionError):
+        return 502, "Le service associé à votre clé est injoignable. Vérifiez l'adresse."
+    # Gemini reports a wrong key as 400 rather than 401.
+    is_wrong_key = isinstance(error, openai.BadRequestError) and "api key" in str(error.body).lower()
+    if is_wrong_key or isinstance(error, (openai.AuthenticationError, openai.PermissionDeniedError)):
+        return 401, "Votre clé API a été refusée. Vérifiez-la."
+    if isinstance(error, openai.NotFoundError):
+        return 401, "Modèle introuvable avec cette clé. Vérifiez son nom."
+    return 502, "Le service associé à votre clé a refusé la demande."
+
+
+def ask_model(settings: ModelSettings, messages: list[dict[str, str]]) -> str:
     try:
         # No temperature: reasoning models can reject it.
-        with create_azure_client(settings) as client:
+        with create_client(settings) as client:
             response = client.chat.completions.create(model=settings.model, messages=messages)
     except openai.RateLimitError as error:
         raise HTTPException(
-            status_code=429, detail="Le quota Azure est atteint. Réessayez dans une minute."
+            status_code=429, detail="Le quota du service d'analyse est atteint. Réessayez plus tard."
         ) from error
-    except (openai.AuthenticationError, openai.PermissionDeniedError) as error:
+    except openai.APIError as error:
         if not settings.from_visitor:
             raise
-        raise HTTPException(status_code=401, detail="Azure a refusé votre clé. Vérifiez-la.") from error
-    except openai.NotFoundError as error:
-        if not settings.from_visitor:
-            raise
-        raise HTTPException(status_code=401, detail="Déploiement introuvable dans votre ressource Azure.") from error
-    except openai.APIConnectionError as error:
-        if not settings.from_visitor:
-            raise
-        raise HTTPException(status_code=502, detail="Votre ressource Azure est injoignable.") from error
-    except openai.APIStatusError as error:
-        if not settings.from_visitor:
-            raise
-        raise HTTPException(status_code=502, detail="Azure a refusé la demande.") from error
+        status_code, detail = explain_visitor_error(error)
+        raise HTTPException(status_code=status_code, detail=detail) from error
     return (response.choices[0].message.content or "").strip()
 
 
-def analyze_transcript(transcript: str, settings: AzureSettings) -> str:
-    analysis = ask_azure(
+def analyze_transcript(transcript: str, settings: ModelSettings) -> str:
+    analysis = ask_model(
         settings,
         [
             {"role": "system", "content": DELF_B2_INSTRUCTION},
@@ -239,7 +245,7 @@ def analyze_transcript(transcript: str, settings: AzureSettings) -> str:
         ],
     )
     if not analysis:
-        raise RuntimeError("Azure returned an empty analysis.")
+        raise RuntimeError("The model returned an empty analysis.")
     return analysis
 
 
@@ -286,7 +292,7 @@ async def analyze(request: AnalysisRequest, settings: Access) -> dict[str, str]:
     except HTTPException:
         raise
     except Exception as error:
-        logger.exception("Azure analysis failed")
+        logger.exception("Analysis failed")
         raise HTTPException(
             status_code=502,
             detail="L'analyse a échoué. Veuillez réessayer.",

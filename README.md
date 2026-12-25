@@ -40,7 +40,7 @@ Pushing to `main` deploys to production. During the build, `build.py` downloads 
 Set `AZURE_API_KEY`, `AZURE_BASE_URL`, `AZURE_API_VERSION`, `AZURE_MODEL` and `ACCESS_CODE` in the Vercel project. To transcribe or analyse, visitors need one of these:
 
 - **The access code**, which uses your Azure credit. Use a long, random code; without `ACCESS_CODE`, this option is closed.
-- **Their own Azure resource** (address, key and deployment name). These stay in their browser and are sent with each request; the server never stores them and never falls back to your key. A small test request checks them with Azure first.
+- **Their own API key** from OpenAI, Google Gemini or Azure (Azure also needs the resource address and deployment name). These stay in their browser and are sent with each request; the server never stores them and never falls back to your key. A small test request checks them with the provider first.
 
 Locally, access is only restricted if you set `ACCESS_CODE`.
 
